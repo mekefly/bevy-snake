@@ -65,7 +65,7 @@ fn main() {
         // 初始化游戏状态（默认为 Menu）
         .init_state::<GameState>()
         // 注册全局资源
-        .insert_resource(Score(0)) // 初始分数为0
+        .insert_resource(pages::game::Score(0)) // 初始分数为0
         .insert_resource(SnakeMoveTimer(Timer::from_seconds(
             0.15,
             TimerMode::Repeating,
@@ -76,8 +76,11 @@ fn main() {
         // 等待字体加载完成后显示菜单
         .add_systems(
             Update,
-            wait_for_font_and_show_menu.run_if(in_state(GameState::Menu)),
+            pages::loading::wait_for_font_and_show_menu.run_if(in_state(GameState::Loading)),
         )
+        // 加载页
+        .add_systems(OnEnter(GameState::Loading), pages::loading::setup_loading)
+        .add_systems(OnExit(GameState::Loading), pages::loading::cleanup_loading)
         // 开始游戏页
         .add_systems(OnEnter(GameState::Menu), pages::menu::setup_menu)
         .add_systems(OnExit(GameState::Menu), pages::menu::cleanup_menu)
@@ -129,30 +132,6 @@ fn load_chinese_font(asset_server: Res<AssetServer>, mut commands: Commands) {
     commands.insert_resource(ChineseFont(font_handle));
 }
 
-/// 等待字体加载完成后显示菜单
-///
-/// 由于字体加载是异步的，需要在字体就绪后才能创建UI
-/// 这个系统会在每一帧检查字体是否加载完成
-fn wait_for_font_and_show_menu(
-    fonts: Res<Assets<Font>>,               // 字体资源集合
-    chinese_font: Option<Res<ChineseFont>>, // 中文字体句柄（可能未加载）
-    mut menu_shown: ResMut<MenuShown>,      // 菜单显示标记
-    commands: Commands,
-) {
-    // 如果菜单已经显示过，不再重复处理
-    if menu_shown.0 {
-        return;
-    }
-
-    // 检查字体是否已加载完成
-    if let Some(ref font_res) = chinese_font {
-        if fonts.get(&font_res.0).is_some() {
-            // 字体已加载，标记并创建菜单
-            menu_shown.0 = true;
-            pages::menu::setup_menu(commands, chinese_font);
-        }
-    }
-}
 
 
 
