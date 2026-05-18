@@ -20,8 +20,14 @@ pub struct Block {
 #[derive(Component)]
 pub struct Food;
 // 世界坐标（格数）
+#[derive(Component, Clone)]
+pub struct Position(pub i32, pub i32);
+// 上一步的位置（用于蛇身跟随）
 #[derive(Component)]
-pub struct Position(i32, i32);
+pub struct PreviousPosition(pub i32, pub i32);
+// 跟随目标（蛇身用：Position = 目标.PreviousPosition）
+#[derive(Component)]
+pub struct Follow(pub Entity);
 // 移动的方向（上、下、左、右）
 #[derive(Component)]
 pub enum Direction {
@@ -42,6 +48,15 @@ pub struct ScoreText;
 
 #[derive(Component)]
 pub struct GameArea;
+
+// ==================== 移动定时器 ====================
+/// 控制蛇的移动频率
+#[derive(Resource)]
+pub struct MoveTimer(pub Timer);
+
+/// 每帧由 tick_move_timer 设置，供 run_if 只读检查
+#[derive(Resource, Default)]
+pub struct MoveTick(pub bool);
 
 // ==================== 游戏常量配置 ====================
 const CELL_SIZE: f32 = 25.0; // 每个格子的像素大小
@@ -71,14 +86,17 @@ pub fn setup_game(
     );
 
     // 蛇头实体 — 数据层只放逻辑组件，渲染由 block_render_system 自动创建
+    let head_pos = Position(ARENA_WIDTH as i32 / 2, ARENA_HEIGHT as i32 / 2);
     commands.spawn((
         SnakeHead,
+        PlayerControl, // 玩家控制标记
         Block {
             color: Color::srgb(0.2, 0.8, 0.2),
         }, // 绿色蛇头
         Direction::Right,
-        Position(ARENA_WIDTH as i32 / 2, ARENA_HEIGHT as i32 / 2), //出生位置在屏幕中间
-        Speed(1),                                                  //每帧移动一格
+        head_pos.clone(),
+        PreviousPosition(head_pos.0, head_pos.1), // 初始与 Position 一致
+        Speed(1),                                 // 每 tick 移动 1 格
     ));
     // 得分文本实体渲染
     commands
@@ -226,5 +244,101 @@ pub fn block_render_system(
 pub fn sync_positions(mut query: Query<(&Position, &mut Transform)>) {
     for (pos, mut transform) in &mut query {
         transform.translation = grid_to_world(pos.0, pos.1);
+    }
+}
+
+// ==================== 移动系统 ====================
+
+/// 每帧：tick 定时器，设置 MoveTick 标志
+pub fn tick_move_timer(time: Res<Time>, mut timer: ResMut<MoveTimer>, mut tick: ResMut<MoveTick>) {
+    tick.0 = timer.0.tick(time.delta()).just_finished();
+}
+
+/// run_if 条件：只读检查 MoveTick 标志
+pub fn should_move(tick: Res<MoveTick>) -> bool {
+    tick.0
+}
+
+/// 系统3：玩家方向控制
+/// 查询被标记为 PlayerControl 且有 Direction 的实体
+/// 根据键盘输入修改其 Direction，不关心移动
+pub fn input_direction_system(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    mut query: Query<&mut Direction, (With<PlayerControl>, With<SnakeHead>)>,
+) {
+    for mut dir in &mut query {
+        let new_dir = if keyboard.just_pressed(KeyCode::ArrowUp)
+            || keyboard.just_pressed(KeyCode::KeyW)
+        {
+            Some(Direction::Up)
+        } else if keyboard.just_pressed(KeyCode::ArrowDown) || keyboard.just_pressed(KeyCode::KeyS)
+        {
+            Some(Direction::Down)
+        } else if keyboard.just_pressed(KeyCode::ArrowLeft) || keyboard.just_pressed(KeyCode::KeyA)
+        {
+            Some(Direction::Left)
+        } else if keyboard.just_pressed(KeyCode::ArrowRight) || keyboard.just_pressed(KeyCode::KeyD)
+        {
+            Some(Direction::Right)
+        } else {
+            None
+        };
+
+        // 不能 180° 掉头
+        if let Some(new_dir) = new_dir {
+            if !is_opposite(&dir, &new_dir) {
+                *dir = new_dir;
+            }
+        }
+    }
+}
+
+fn is_opposite(a: &Direction, b: &Direction) -> bool {
+    matches!(
+        (a, b),
+        (Direction::Up, Direction::Down)
+            | (Direction::Down, Direction::Up)
+            | (Direction::Left, Direction::Right)
+            | (Direction::Right, Direction::Left)
+    )
+}
+
+/// 系统4：通用移动规则
+/// 任何同时有 Position + Direction + Speed 的实体，都会按方向和速度移动
+/// 不关心是什么类型——蛇头、NPC、子弹都可以用
+pub fn move_system(mut query: Query<(&Direction, &Speed, &mut Position)>) {
+    for (dir, speed, mut pos) in &mut query {
+        let step = speed.0 as i32;
+        match dir {
+            Direction::Right => pos.0 += step,
+            Direction::Left => pos.0 -= step,
+            Direction::Up => pos.1 += step,
+            Direction::Down => pos.1 -= step,
+        }
+    }
+}
+
+/// 系统5：位置快照
+/// 将当前 Position 保存到 PreviousPosition
+/// 用于蛇身跟随——Follow 实体读取前一段的快照
+pub fn snapshot_positions(mut query: Query<(&Position, &mut PreviousPosition)>) {
+    for (pos, mut prev) in &mut query {
+        prev.0 = pos.0;
+        prev.1 = pos.1;
+    }
+}
+
+/// 系统6：蛇身跟随
+/// 任何有 Follow 的实体，其 Position 被设置为其目标的 PreviousPosition
+/// 这样蛇身会跟随前一段的轨迹，形成完美的链条
+pub fn snake_follow_system(
+    mut bodies: Query<(&mut Position, &Follow)>,
+    prev_positions: Query<&PreviousPosition>,
+) {
+    for (mut pos, follow) in &mut bodies {
+        if let Ok(prev) = prev_positions.get(follow.0) {
+            pos.0 = prev.0;
+            pos.1 = prev.1;
+        }
     }
 }

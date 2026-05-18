@@ -65,8 +65,9 @@ fn main() {
         // 初始化游戏状态（默认为 Menu）
         .init_state::<GameState>()
         // 注册全局资源
+        .init_resource::<pages::game::MoveTick>()
         .insert_resource(pages::game::Score(0)) // 初始分数为0
-        .insert_resource(SnakeMoveTimer(Timer::from_seconds(
+        .insert_resource(pages::game::MoveTimer(Timer::from_seconds(
             0.15,
             TimerMode::Repeating,
         ))) // 每0.15秒移动一次
@@ -97,14 +98,30 @@ fn main() {
         // 游戏页
         .add_systems(OnEnter(GameState::Playing), pages::game::setup_game)
         .add_systems(OnExit(GameState::Playing), pages::game::cleanup_game)
-        // 游戏状态的核心系统
+        // 每帧：玩家方向控制
+        .add_systems(
+            Update,
+            pages::game::input_direction_system
+                .run_if(in_state(GameState::Playing)),
+        )
+        // 每帧：tick 移动定时器
+        .add_systems(
+            Update,
+            pages::game::tick_move_timer
+                .run_if(in_state(GameState::Playing)),
+        )
+        // 每 tick：移动管线（按顺序 chain 执行）
         .add_systems(
             Update,
             (
-                pages::game::block_render_system, // Block → Sprite 自动渲染
-                pages::game::sync_positions,      // Position → Transform 同步
-                handle_input,                     // 键盘输入处理
+                pages::game::snapshot_positions,
+                pages::game::move_system,
+                pages::game::snake_follow_system,
+                pages::game::sync_positions,
+                pages::game::block_render_system,
             )
+                .chain()
+                .run_if(pages::game::should_move)
                 .run_if(in_state(GameState::Playing)),
         )
         // .add_systems(OnEnter(GameState::GameOver), setup_game_over)
