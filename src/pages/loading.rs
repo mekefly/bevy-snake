@@ -28,7 +28,7 @@ pub fn cleanup_loading(mut commands: Commands, query: Query<Entity, With<Loading
 pub fn wait_for_font_and_show_menu(
     fonts: Res<Assets<Font>>,               // 字体资源集合
     chinese_font: Option<Res<ChineseFont>>, // 中文字体句柄（可能未加载）
-    mut menu_shown: ResMut<MenuShown>,      // 菜单显示标记
+    _menu_shown: ResMut<MenuShown>,          // 菜单显示标记
 
     mut next_state: ResMut<NextState<GameState>>,
 ) {
