@@ -39,6 +39,9 @@ pub enum Direction {
 // 速度（每帧移动的格数）
 #[derive(Component)]
 pub struct Speed(u32);
+// 无限世界标记：穿墙后从另一侧出现
+#[derive(Component)]
+pub struct WrapWorld;
 
 #[derive(Resource)]
 pub struct Score(pub u32);
@@ -90,6 +93,7 @@ pub fn setup_game(
     commands.spawn((
         SnakeHead,
         PlayerControl, // 玩家控制标记
+        WrapWorld, // 无限画布模式：穿墙后从另一侧出现
         Block {
             color: Color::srgb(0.2, 0.8, 0.2),
         }, // 绿色蛇头
@@ -305,9 +309,13 @@ fn is_opposite(a: &Direction, b: &Direction) -> bool {
 
 /// 系统4：通用移动规则
 /// 任何同时有 Position + Direction + Speed 的实体，都会按方向和速度移动
-/// 不关心是什么类型——蛇头、NPC、子弹都可以用
-pub fn move_system(mut query: Query<(&Direction, &Speed, &mut Position)>) {
-    for (dir, speed, mut pos) in &mut query {
+/// 如果还有 WrapWorld 标记，在边界处穿墙（从另一侧出现）
+/// 如果没有 WrapWorld，则不处理边界——由未来的碰撞系统决定行为
+pub fn move_system(
+    mut query: Query<(Entity, &Direction, &Speed, &mut Position)>,
+    wrap_query: Query<(), With<WrapWorld>>,
+) {
+    for (entity, dir, speed, mut pos) in &mut query {
         let step = speed.0 as i32;
         match dir {
             Direction::Right => pos.0 += step,
@@ -315,6 +323,13 @@ pub fn move_system(mut query: Query<(&Direction, &Speed, &mut Position)>) {
             Direction::Up => pos.1 += step,
             Direction::Down => pos.1 -= step,
         }
+
+        // 无限世界：穿墙后从另一侧出现
+        if wrap_query.contains(entity) {
+            pos.0 = pos.0.rem_euclid(ARENA_WIDTH as i32);
+            pos.1 = pos.1.rem_euclid(ARENA_HEIGHT as i32);
+        }
+        // 有限世界：不做任何事，由未来的碰撞系统处理撞墙结束游戏
     }
 }
 
