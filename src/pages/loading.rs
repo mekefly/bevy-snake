@@ -2,7 +2,7 @@ use bevy::prelude::*;
 
 use crate::{ChineseFont, MenuShown, pages::router::GameState};
 
-#[derive(Component)]
+#[derive(Component, Clone, Default)]
 pub struct Loading;
 pub fn setup_loading(mut commands: Commands) {
     commands.spawn_scene(bsn! {
@@ -12,6 +12,7 @@ pub fn setup_loading(mut commands: Commands) {
                 font_size: FontSize::Px(60.0),
             }
             TextColor(Color::srgb(0.2, 0.8, 0.2))
+            Loading
         )
     });
 }
@@ -28,7 +29,7 @@ pub fn cleanup_loading(mut commands: Commands, query: Query<Entity, With<Loading
 pub fn wait_for_font_and_show_menu(
     fonts: Res<Assets<Font>>,               // 字体资源集合
     chinese_font: Option<Res<ChineseFont>>, // 中文字体句柄（可能未加载）
-    _menu_shown: ResMut<MenuShown>,          // 菜单显示标记
+    _menu_shown: ResMut<MenuShown>,         // 菜单显示标记
 
     mut next_state: ResMut<NextState<GameState>>,
 ) {
