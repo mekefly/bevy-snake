@@ -98,15 +98,15 @@ fn main() {
         .add_systems(OnEnter(GameState::Playing), pages::game::setup_game)
         .add_systems(OnExit(GameState::Playing), pages::game::cleanup_game)
         // 游戏状态的核心系统
-        // .add_systems(
-        //     Update,
-        //     (
-        //         snake_movement_system, // 蛇的移动逻辑
-        //         handle_input,          // 键盘输入处理
-        //         update_score_display,  // 更新分数显示
-        //     )
-        //         .run_if(in_state(GameState::Playing)),
-        // )
+        .add_systems(
+            Update,
+            (
+                pages::game::block_render_system, // Block → Sprite 自动渲染
+                pages::game::sync_positions,      // Position → Transform 同步
+                handle_input,                     // 键盘输入处理
+            )
+                .run_if(in_state(GameState::Playing)),
+        )
         // .add_systems(OnEnter(GameState::GameOver), setup_game_over)
         // .add_systems(OnExit(GameState::GameOver), cleanup_game_over)
         // 游戏结束状态的交互系统

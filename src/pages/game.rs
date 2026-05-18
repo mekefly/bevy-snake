@@ -45,9 +45,16 @@ pub struct GameArea;
 
 // ==================== 游戏常量配置 ====================
 const CELL_SIZE: f32 = 25.0; // 每个格子的像素大小
-const GRID_SIZE: u32 = 2; // 网格大小
-const ARENA_WIDTH: u32 = 3; // 游戏区域宽度（格子数）
-const ARENA_HEIGHT: u32 = 2; // 游戏区域高度（格子数）
+const GRID_SIZE: u32 = 2; // 网格线宽度
+const ARENA_WIDTH: u32 = 30; // 游戏区域宽度（格子数）
+const ARENA_HEIGHT: u32 = 20; // 游戏区域高度（格子数）
+
+/// 网格坐标 → 世界坐标（像素位置）
+pub fn grid_to_world(gx: i32, gy: i32) -> Vec3 {
+    let x = (gx as f32 - ARENA_WIDTH as f32 / 2.0) * CELL_SIZE + CELL_SIZE / 2.0;
+    let y = (gy as f32 - ARENA_HEIGHT as f32 / 2.0) * CELL_SIZE + CELL_SIZE / 2.0;
+    Vec3::new(x, y, 0.0)
+}
 
 pub fn setup_game(
     mut commands: Commands,
@@ -63,9 +70,12 @@ pub fn setup_game(
         1.0,
     );
 
-    // 蛇头实体
+    // 蛇头实体 — 数据层只放逻辑组件，渲染由 block_render_system 自动创建
     commands.spawn((
         SnakeHead,
+        Block {
+            color: Color::srgb(0.2, 0.8, 0.2),
+        }, // 绿色蛇头
         Direction::Right,
         Position(ARENA_WIDTH as i32 / 2, ARENA_HEIGHT as i32 / 2), //出生位置在屏幕中间
         Speed(1),                                                  //每帧移动一格
@@ -150,11 +160,71 @@ fn create_grid(commands: &mut Commands) {
 
 pub fn cleanup_game(
     mut commands: Commands,
-    query: Query<Entity, Or<(With<SnakeHead>, With<Food>, With<ScoreText>, With<GameArea>)>>,
+    query: Query<
+        Entity,
+        Or<(
+            With<SnakeHead>,
+            With<Snakebody>,
+            With<Block>,
+            With<Food>,
+            With<ScoreText>,
+            With<GameArea>,
+        )>,
+    >,
 ) {
     for entity in &query {
         commands.entity(entity).despawn();
     }
 }
 
-pub fn snake_mobile_system() {}
+// ==================== 数据驱动渲染系统 ====================
+
+/// 网格坐标 → 像素世界坐标（像素位置）
+/// 用于 block_render_system 和 sync_positions 两个系统
+/// 当新 Position 出现时自动计算初始位置
+/// 当 Position 变化时自动同步
+
+/// 系统1：Block 组件 → Sprite 自动渲染
+/// Added<Block>:   自动插入 Sprite + Transform + Visibility
+/// Changed<Block>: 自动更新 Sprite.color
+/// Removed<Block>: 自动移除渲染组件（Sprite + Transform + Visibility）
+pub fn block_render_system(
+    mut commands: Commands,
+    mut removed_blocks: RemovedComponents<Block>,
+    mut query: Query<(Entity, &Block, Option<&Position>), Or<(Added<Block>, Changed<Block>)>>,
+) {
+    // 1. Block 被移除 → 删除对应的渲染组件，保留数据组件
+    for entity in removed_blocks.read() {
+        commands
+            .entity(entity)
+            .remove::<(Sprite, Transform, Visibility)>();
+    }
+
+    // 2. Block 被添加或修改 → 创建或更新渲染组件
+    for (entity, block, position) in &mut query {
+        let translation = position
+            .map(|p| grid_to_world(p.0, p.1))
+            .unwrap_or(Vec3::ZERO);
+
+        commands.entity(entity).insert((
+            Sprite {
+                color: block.color,
+                custom_size: Some(Vec2::new(
+                    CELL_SIZE - GRID_SIZE as f32 / 2.0,
+                    CELL_SIZE - GRID_SIZE as f32 / 2.0,
+                )),
+                ..default()
+            },
+            Transform::from_translation(translation),
+            Visibility::Visible,
+        ));
+    }
+}
+
+/// 系统2：Position → Transform 同步
+/// 当 Position 数据变化时，自动更新对应的 Transform.translation
+pub fn sync_positions(mut query: Query<(&Position, &mut Transform)>) {
+    for (pos, mut transform) in &mut query {
+        transform.translation = grid_to_world(pos.0, pos.1);
+    }
+}
