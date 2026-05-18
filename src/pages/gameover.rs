@@ -3,8 +3,8 @@ use bevy::{
     text::{FontSize, FontSourceTemplate},
 };
 
-use crate::pages::router::GameState;
 use crate::pages::game::Score;
+use crate::pages::router::GameState;
 
 #[derive(Component, Clone, Default)]
 pub struct GameOverRoot;
@@ -16,10 +16,15 @@ pub struct RestartButton;
 pub struct MainMenuButton;
 
 /// 创建 GameOver 界面（游戏结束 + 分数 + 按钮）
-pub fn setup_game_over(mut commands: Commands, score: Res<Score>, chinese_font: Option<Res<crate::ChineseFont>>) {
+pub fn setup_game_over(
+    mut commands: Commands,
+    score: Res<Score>,
+    chinese_font: Option<Res<crate::ChineseFont>>,
+) {
     let Some(font) = chinese_font else {
         return;
     };
+    //这东西我也不知道该怎么整，直接在bsn里克隆就会报错
     let font = font.0.clone();
     let font2 = font.clone();
     let font3 = font.clone();
