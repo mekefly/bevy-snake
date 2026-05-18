@@ -1,13 +1,18 @@
 use bevy::prelude::*;
+use rand::Rng;
 
-use crate::{ChineseFont, SnakeHead};
+use crate::pages::router::GameState;
+use crate::ChineseFont;
 
 // 蛇头标记
 #[derive(Component)]
-pub struct Snakehead;
+pub struct SnakeHead;
 // 蛇身标记
 #[derive(Component)]
 pub struct Snakebody;
+// 蛇尾标记（用于吃食物时定位增长位置）
+#[derive(Component)]
+pub struct Tail;
 // 玩家控制标记,例如有多个蛇时，由玩家控制的蛇头
 #[derive(Component)]
 pub struct PlayerControl;
@@ -82,18 +87,12 @@ pub fn setup_game(
     let font = chinese_font.0.clone();
     score.0 = 0;
 
-    let head_pos = Vec3::new(
-        (ARENA_WIDTH as f32 / 2.0) * CELL_SIZE,
-        (ARENA_HEIGHT as f32 / 2.0) * CELL_SIZE,
-        1.0,
-    );
-
     // 蛇头实体 — 数据层只放逻辑组件，渲染由 block_render_system 自动创建
     let head_pos = Position(ARENA_WIDTH as i32 / 2, ARENA_HEIGHT as i32 / 2);
-    commands.spawn((
+    let head_entity = commands.spawn((
         SnakeHead,
         PlayerControl, // 玩家控制标记
-        WrapWorld, // 无限画布模式：穿墙后从另一侧出现
+        // 无 WrapWorld → 有限世界，撞墙判负
         Block {
             color: Color::srgb(0.2, 0.8, 0.2),
         }, // 绿色蛇头
@@ -101,6 +100,38 @@ pub fn setup_game(
         head_pos.clone(),
         PreviousPosition(head_pos.0, head_pos.1), // 初始与 Position 一致
         Speed(1),                                 // 每 tick 移动 1 格
+    )).id();
+
+    // 初始蛇身（3 节）
+    let body1 = commands.spawn((
+        Snakebody,
+        Block {
+            color: Color::srgb(0.15, 0.7, 0.15),
+        },
+        Position(head_pos.0 - 1, head_pos.1),
+        PreviousPosition(head_pos.0 - 1, head_pos.1),
+        Follow(head_entity),
+    )).id();
+
+    let body2 = commands.spawn((
+        Snakebody,
+        Block {
+            color: Color::srgb(0.15, 0.7, 0.15),
+        },
+        Position(head_pos.0 - 2, head_pos.1),
+        PreviousPosition(head_pos.0 - 2, head_pos.1),
+        Follow(body1),
+    )).id();
+
+    commands.spawn((
+        Snakebody,
+        Tail, // 标记为蛇尾，吃食物时在其后方增长
+        Block {
+            color: Color::srgb(0.15, 0.7, 0.15),
+        },
+        Position(head_pos.0 - 3, head_pos.1),
+        PreviousPosition(head_pos.0 - 3, head_pos.1),
+        Follow(body2),
     ));
     // 得分文本实体渲染
     commands
@@ -355,5 +386,122 @@ pub fn snake_follow_system(
             pos.0 = prev.0;
             pos.1 = prev.1;
         }
+    }
+}
+
+// ==================== 碰撞检测系统 ====================
+
+/// 系统7：碰撞检测（撞墙 + 撞自己 → GameOver）
+/// 在 snake_follow_system 之后运行
+/// 此时蛇头已移动，身体段已跟随到位，检查碰撞
+pub fn collision_system(
+    head_query: Query<&Position, With<SnakeHead>>,
+    body_query: Query<&Position, (With<Snakebody>, Without<SnakeHead>)>,
+    mut next_state: ResMut<NextState<GameState>>,
+) {
+    let Ok(head_pos) = head_query.single() else {
+        return;
+    };
+
+    // 撞墙检测：蛇头超出边界
+    if head_pos.0 < 0
+        || head_pos.0 >= ARENA_WIDTH as i32
+        || head_pos.1 < 0
+        || head_pos.1 >= ARENA_HEIGHT as i32
+    {
+        next_state.set(GameState::GameOver);
+        return;
+    }
+
+    // 撞自己检测：蛇头与任何身体段位置重合
+    for body_pos in &body_query {
+        if head_pos.0 == body_pos.0 && head_pos.1 == body_pos.1 {
+            next_state.set(GameState::GameOver);
+            return;
+        }
+    }
+}
+
+// ==================== 食物系统 ====================
+
+/// 系统7：吃食物检测
+/// 在 snake_follow_system 之后运行
+/// 检测蛇头是否与食物重合 → 吃！蛇尾增长 + 加分
+pub fn eating_system(
+    mut commands: Commands,
+    head_query: Query<&Position, With<SnakeHead>>,
+    food_query: Query<(Entity, &Position), With<Food>>,
+    tail_query: Query<(Entity, &PreviousPosition), With<Tail>>,
+    mut score: ResMut<Score>,
+) {
+    let Ok(head_pos) = head_query.single() else {
+        return;
+    };
+
+    for (food_entity, food_pos) in &food_query {
+        if head_pos.0 == food_pos.0 && head_pos.1 == food_pos.1 {
+            // 吃掉食物
+            commands.entity(food_entity).despawn();
+
+            // 蛇尾增长：在尾部的上一步位置生成新身体段
+            if let Ok((tail_entity, tail_prev)) = tail_query.single() {
+                commands.spawn((
+                    Snakebody,
+                    Tail, // 新段成为新蛇尾
+                    Block {
+                        color: Color::srgb(0.15, 0.7, 0.15),
+                    },
+                    Position(tail_prev.0, tail_prev.1),
+                    PreviousPosition(tail_prev.0, tail_prev.1),
+                    Follow(tail_entity), // 新段跟随旧蛇尾
+                ));
+
+                // 旧蛇尾不再是尾
+                commands.entity(tail_entity).remove::<Tail>();
+            }
+
+            score.0 += 10;
+            break;
+        }
+    }
+}
+
+/// 系统8：食物自动生成
+/// 当场上没有食物时，在随机空位生成一个
+pub fn spawn_food_system(
+    mut commands: Commands,
+    food_query: Query<Entity, With<Food>>,
+    snake_query: Query<&Position, Or<(With<SnakeHead>, With<Snakebody>)>>,
+) {
+    if !food_query.is_empty() {
+        return;
+    }
+
+    // 收集被蛇占据的位置
+    let occupied: Vec<(i32, i32)> = snake_query.iter().map(|p| (p.0, p.1)).collect();
+
+    // 随机尝试空位
+    let mut rng = rand::rng();
+    for _ in 0..100 {
+        let x: i32 = rng.random_range(0..ARENA_WIDTH as i32);
+        let y: i32 = rng.random_range(0..ARENA_HEIGHT as i32);
+        if !occupied.contains(&(x, y)) {
+            commands.spawn((
+                Food,
+                Block {
+                    color: Color::srgb(0.9, 0.2, 0.2),
+                },
+                Position(x, y),
+            ));
+            return;
+        }
+    }
+}
+
+/// 系统9：分数显示更新
+/// 每帧同步 Score 资源到 ScoreText 实体
+pub fn update_score_display(score: Res<Score>, mut query: Query<&mut Text, With<ScoreText>>) {
+    if let Ok(mut text) = query.single_mut() {
+        text.0 = format!("分数: {}", score.0);
     }
 }
